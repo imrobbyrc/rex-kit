@@ -6,7 +6,7 @@ Semua plugin [Rex](https://rex.ec) di satu file Lua. Install ulang laptop = 3 la
 |---|---|
 | `→` | Terima saran command dari history (+ snippet polos). Gak match / bukan shell → lolos normal (vim/fzf aman). Jalan juga di pane **ssh** (sumber = history lokal Mac). |
 | `alt+h` | Picker 200 command terakhir dari history, diketik ke pane fokus. |
-| `ctrl+alt+s` | SSH picker — host dari `~/.ssh/config`, session per host, window idempotent. |
+| `ctrl+alt+s` | SSH picker — host dari `~/.ssh/config`, session per host, window idempotent. Item paling atas = **＋ Tambah host baru**: tanya alias/hostname/user/port → append ke config → langsung bisa dikonek (ssh & sftp sama-sama dapat). |
 | `ctrl+alt+f` | SFTP picker — sama, buka `sftp <host>` numpang session host. |
 | `ctrl+alt+p` | Snippet picker — paste command dari `snippets.lua`; `{var}` = placeholder ditanya sekali, disuntik ke semua tempat. |
 | `ctrl+alt+n` | Simpan command terakhir di history jadi snippet baru (judul ditanya, duplikat di-skip). |
