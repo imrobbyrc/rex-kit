@@ -356,14 +356,51 @@ local function order_hosts(hosts)
   return out
 end
 
+-- Tambah host baru: append block ke ~/.ssh/config. Refuse duplikat alias.
+function M.add_ssh_host(alias, hostname, user, port)
+  if not alias or not alias:match("%S") then return nil, "alias kosong" end
+  if not hostname or not hostname:match("%S") then return nil, "hostname kosong" end
+  local f = io.open(SSH_CONFIG, "r")
+  local text = f and f:read("*a") or ""
+  if f then f:close() end
+  for pat in text:gmatch("[Hh]ost%s+([^%n#]+)") do
+    for tok in pat:gmatch("%S+") do
+      if tok == alias then return nil, "alias '" .. alias .. "' udah ada" end
+    end
+  end
+  local block = "\nHost " .. alias .. "\n    HostName " .. hostname .. "\n"
+  if user and user:match("%S") then block = block .. "    User " .. user .. "\n" end
+  if port and port:match("%S") then block = block .. "    Port " .. port .. "\n" end
+  local w = assert(io.open(SSH_CONFIG, "a"))
+  w:write(block)
+  w:close()
+  return true
+end
+
+-- Flow tanya-tanya alias/hostname/user/port. nil = user batal.
+local function add_host_flow()
+  local alias = rex.ui.input{ title = "Host alias (nama di picker)",
+    placeholder = "misal: prod-1" }
+  if type(alias) ~= "string" or alias == "" then return nil end
+  local hostname = rex.ui.input{ title = "HostName (IP / domain)", placeholder = alias }
+  if type(hostname) ~= "string" or hostname == "" then hostname = alias end
+  local user = rex.ui.input{ title = "User (opsional)",
+    placeholder = os.getenv("USER") or "root" }
+  if user == "" then user = nil end
+  local port = rex.ui.input{ title = "Port (opsional)", placeholder = "22" }
+  if port == "" then port = nil end
+  local ok, why = M.add_ssh_host(alias, hostname, user, port)
+  if not ok then error(why, 0) end
+  return { host = alias, hostname = hostname, user = user, port = port }
+end
+
 -- Picker host bersama: pilih host, balik tabel host-nya. nil = dibatalkan.
+-- Item pertama = "tambah host baru" → flow input → host table juga.
 local function pick_host(title)
   local hosts = M.list_hosts()
-  if #hosts == 0 then
-    error("Gak ada host polos di " .. SSH_CONFIG, 0)
-  end
   hosts = order_hosts(hosts)
-  local items = {}
+  local items = { { id = "ssh:new", title = "＋ Tambah host baru…",
+    subtitle = "append ke ~/.ssh/config, langsung bisa dikonek", icon = "plus" } }
   for i, h in ipairs(hosts) do
     local subtitle = (h.user and (h.user .. "@") or "") .. (h.hostname or h.host)
     if h.port then subtitle = subtitle .. ":" .. h.port end
@@ -378,6 +415,7 @@ local function pick_host(title)
     placeholder = "Filter host…",
   }
   if sel == nil then return nil end  -- dibatalkan
+  if sel == "ssh:new" then return add_host_flow() end
 
   local idx = tonumber(sel:match("^ssh:(%d+)$"))
   local h = idx and hosts[idx]
