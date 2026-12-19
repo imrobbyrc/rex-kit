@@ -403,6 +403,8 @@ local function pick_host(title)
     { id = "ssh:debug", title = "🐞 Debug triage host…",
       subtitle = "server down? buka htop + log gunicorn/caddy + status sekaligus",
       icon = "wrench" },
+    { id = "ssh:sftp", title = "SFTP: pilih host…",
+      subtitle = "file manager (numpang session host yang sama)" },
     { id = "ssh:new", title = "＋ Tambah host baru…",
       subtitle = "append ke ~/.ssh/config, langsung bisa dikonek", icon = "plus" },
   }
@@ -421,6 +423,7 @@ local function pick_host(title)
   }
   if sel == nil then return nil end  -- dibatalkan
   if sel == "ssh:debug" then return { debug = true } end
+  if sel == "ssh:sftp" then return { sftp = true } end
   if sel == "ssh:new" then return add_host_flow() end
 
   local idx = tonumber(sel:match("^ssh:(%d+)$"))
@@ -440,6 +443,15 @@ rex.action{
       if hh then M.debug_triage(hh.host) end
       return
     end
+    if h.sftp then
+      local hh = pick_host("SFTP: pilih host")
+      if hh then
+        local tab = M.open_host_tab(hh.host, "sftp")
+        focus(tab)
+        M.remember_host(hh.host)
+      end
+      return
+    end
     local tab = M.open_host_tab(h.host, "ssh")
     focus(tab)
     M.remember_host(h.host)
@@ -447,26 +459,7 @@ rex.action{
   end,
 }
 
-rex.action{
-  name = "sftp_open",
-  title = "SFTP: Connect Host…",
-  run = function(ctx, args)
-    local h = pick_host("SFTP: Connect")
-    if not h then return end
-    if h.debug then
-      local hh = pick_host("Debug: pilih host")
-      if hh then M.debug_triage(hh.host) end
-      return
-    end
-    local tab = M.open_host_tab(h.host, "sftp")
-    focus(tab)
-    M.remember_host(h.host)
-    return "sftp: " .. h.host
-  end,
-}
-
 rex.bind("ctrl+alt+s", "ssh_open")
-rex.bind("ctrl+alt+f", "sftp_open")
 
 -- ================================================== project launcher
 --
