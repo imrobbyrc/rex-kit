@@ -1,0 +1,403 @@
+-- kit.lua — semua plugin Rex di satu file. Install ulang = copy file ini
+-- + `require("kit")` di init.lua + 3 baris zsh di ~/.zshrc (lihat bawah).
+--
+-- Isi:
+--   1. autosuggest — right-arrow terima saran history, alt+h pick command
+--   2. ssh/sftp   — ctrl+alt+s / ctrl+alt+f picker host dari
+--                   ~/.ssh/config, session per host (ssh & sftp numpang),
+--                   window idempotent per jenis koneksi
+--   3. snippets   — ctrl+alt+p paste snippet (snippets.lua) ke pane,
+--                   lokal/ssh sama; {var} = placeholder ditanya sekali
+--
+-- Zshrc companion (buat preview abu-abu + live history):
+--   source /opt/homebrew/share/zsh-autosuggestions/zsh-autosuggestions.zsh
+--   ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE='fg=8'
+--   setopt INC_APPEND_HISTORY SHARE_HISTORY
+--
+-- CATATAN API (hasil riset, jangan dilupa):
+--   - Lua 5.1: io.read butuh "*a", gak ada utf8 lib
+--   - rex.call: args method HARUS nested di `args = { ... }` — flat form
+--     diam-diam no-op (write) walau format/process kehiba flat
+--   - rex.ui.pick HARUS dipanggil langsung, JANGAN dibungkus pcall —
+--     pcall bikin UI gak render. Cancel balik (nil, "cancelled", nil)
+--   - rex.block() gak ada; pakai rex.call(method, {session_id=..., block_id=..., args={...}})
+
+local M = {}
+
+-- ============================================================ autosuggest
+--
+-- right-arrow: kalau terminal fokus jalanin zsh di foreground dan baris
+-- input sekarang prefix dari entry ~/.zsh_history, ketik sisanya. Selain
+-- itu key lolos normal — cursor move & TUI (vim, fzf, ...) aman.
+--
+-- alt+h: pick command dari history, ketik ke pane.
+--
+-- Gak ada preview abu-abu level terminal (gak bisa gambar di dalam line
+-- shell) dan gak ada posisi cursor (server ignore extra_cursor), jadi
+-- right-arrow mid-line nyisipin suffix di cursor kalau match. Pair dgn
+-- plugin zsh di ~/.zshrc buat preview.
+
+local HISTORY_FILE = os.getenv("HOME") .. "/.zsh_history"
+local SHELL_NAMES = { "zsh", "ssh" } -- zsh = lokal; ssh = remote, saran dari history lokal
+local MAX_ENTRIES = 5000        -- entry history di memori
+local PICK_ITEMS = 200          -- entry di picker alt+h
+
+-- Karakter yang bisa nutup prompt; command mulai setelah yang pertama di
+-- baris cursor. Sesuaikan prompt lu (starship, oh-my-zsh, ...).
+local PROMPT_CHARS = { "❯", "➜", "$", "%", "#", "»", "›" }
+
+local history = nil             -- commands, oldest first
+local history_size = nil        -- byte size yg tercakup cache
+local history_offset = 0        -- bytes yang udah diparse
+
+local function parse_lines(text, out)
+  for line in (text .. "\n"):gmatch("(.-)\n") do
+    local cmd = line:match("^: %d+:%d+;(.*)$") or line
+    if cmd ~= "" then
+      out[#out + 1] = cmd
+    end
+  end
+end
+
+local function trim_history(cmds)
+  while #cmds > MAX_ENTRIES do
+    table.remove(cmds, 1)
+  end
+end
+
+local function load_history()
+  local file = io.open(HISTORY_FILE, "r")
+  if not file then return nil end
+  local size = file:seek("end")
+  if history and size == history_size then
+    file:close()
+    return history
+  end
+  if history and size > history_size then
+    file:seek("set", history_offset)
+    local chunk = file:read("*a") or ""
+    history_offset = history_offset + #chunk
+    parse_lines(chunk, history)
+  else
+    history = {}
+    history_offset = 0
+    file:seek("set")
+    local all = file:read("*a") or ""
+    history_offset = #all
+    parse_lines(all, history)
+  end
+  trim_history(history)
+  history_size = size
+  file:close()
+  return history
+end
+
+local SNIPPETS_FILE = os.getenv("HOME") .. "/.config/rex/snippets.lua"
+
+local function load_snippets()
+  local ok, snips = pcall(dofile, SNIPPETS_FILE)
+  if ok and type(snips) == "table" then return snips end
+  return {}
+end
+
+-- Newest-first yang aman diketik (gak ada newline/CR yang bakal eksekusi).
+-- Snippet tanpa placeholder diurutin duluan — deterministic, buat command
+-- yang diketik ulang terus (systemctl, cscli, dsb.); history menyusul.
+local function suggestible()
+  local out = {}
+  for _, s in ipairs(load_snippets()) do
+    if s.cmd and not s.cmd:match("{%w+}") and not s.cmd:find("[\r\n]") then
+      out[#out + 1] = s.cmd
+    end
+  end
+  local cmds = load_history() or {}
+  for i = #cmds, 1, -1 do
+    local cmd = cmds[i]
+    if not cmd:find("[\r\n]") then
+      out[#out + 1] = cmd
+    end
+  end
+  return out
+end
+
+-- Pecah baris prompt jadi command yang diketik: semua setelah karakter
+-- penutup prompt pertama, left-trim. Fallback: satu baris penuh.
+local function typed_part(row)
+  for _, ch in ipairs(PROMPT_CHARS) do
+    local p = row:find(ch, 1, true)
+    if p then
+      return (row:sub(p + #ch):gsub("^%s+", ""))
+    end
+  end
+  return row
+end
+
+local function current_line(sid, bid)
+  local ok, f = pcall(rex.call, "com.superlogical.terminal.format", { session_id = sid, block_id = bid, args = { trim = true } })
+  if not ok or not f then return nil end
+  -- baris non-kosong terakhir di layar = baris input shell
+  local row = ""
+  for line in (f.content .. "\n"):gmatch("(.-)\n") do
+    if line:match("%S") then row = line end
+  end
+  return row
+end
+
+local function is_suggest_target(sid, bid)
+  local ok, proc = pcall(rex.call, "com.superlogical.terminal.process", { session_id = sid, block_id = bid, args = {} })
+  if not ok or not proc or not proc.foreground then return false end
+  for _, name in ipairs(SHELL_NAMES) do
+    if proc.foreground.name == name then return true end
+  end
+  return false
+end
+
+local function accept_suffix(ctx)
+  if not ctx.block_id then return false end
+  local sid, bid = ctx.session_id, ctx.block_id
+  if not is_suggest_target(sid, bid) then return false end
+
+  local ok_line, row = pcall(current_line, sid, bid)
+  if not ok_line or not row then return false end
+
+  local typed = typed_part(row)
+  if typed == "" or typed == row then return false end -- gak mirip prompt shell -> jangan sentuh (vim, fzf, dsb.)
+  for _, cmd in ipairs(suggestible()) do
+    if #cmd > #typed and cmd:sub(1, #typed) == typed then
+      local suffix = cmd:sub(#typed + 1)
+      return (rex.call("com.superlogical.terminal.write", { session_id = sid, block_id = bid, args = { data = suffix } }) ~= nil) or true
+    end
+    if cmd == typed then return false end -- match terbaru persis: gak ada yg ditambah
+  end
+  return false
+end
+
+rex.bind("right", function(ctx, ev)
+  local ok, handled = pcall(accept_suffix, ctx)
+  if ok and handled then return true end
+  return false
+end)
+
+rex.action({
+  name = "history_pick",
+  title = "Pick command from history",
+  run = function(ctx, args)
+    local cmds = suggestible()
+    local seen, items = {}, {}
+    for _, cmd in ipairs(cmds) do
+      if not seen[cmd] then
+        seen[cmd] = true
+        items[#items + 1] = { id = cmd, title = cmd }
+        if #items >= PICK_ITEMS then break end
+      end
+    end
+    if #items == 0 then return end
+    local choice = rex.ui.pick({ title = "Command history", placeholder = "Filter", items = items })
+    if type(choice) ~= "string" then return end
+    if not ctx.block_id then return end
+    rex.call("com.superlogical.terminal.write", { session_id = ctx.session_id, block_id = ctx.block_id, args = { data = choice } })
+  end,
+})
+
+rex.bind("alt+h", "history_pick")
+
+-- ================================================================== ssh
+--
+-- "SSH: Connect…" — picker host dari ~/.ssh/config, ala git-wt.
+-- Session per-host, tab idempotent: kalo udah konek, switch tab aja,
+-- gak dobel. Koneksi = `ssh <host>` polos (config lu yang urus
+-- key/port/jump). Trigger: ctrl+alt+s / palette "SSH: Connect Host…" /
+-- rex do kit.open_ssh_tab("host").
+
+local SHELL_FLAVOR = "com.superlogical.terminal.shell"
+local SSH_CONFIG = os.getenv("HOME") .. "/.ssh/config"
+
+-- Parse ~/.ssh/config: blok Host polos (skip pattern * ? !), ambil
+-- hostname/user/port buat subtitle.
+function M.list_hosts()
+  local hosts, cur = {}, nil
+  local f = io.open(SSH_CONFIG, "r")
+  if not f then return hosts end
+  for line in f:lines() do
+    local key, rest = line:match("^%s*[Hh]ost%s+(.+)%s*$")
+    if key then
+      for pat in key:gmatch("%S+") do
+        if not pat:match("[*?!]") then
+          cur = { host = pat }
+          hosts[#hosts + 1] = cur
+        end
+      end
+    else
+      local k, v = line:match("^%s*(%S+)%s+(.+)%s*$")
+      if cur and k and v and not k:match("^#") then
+        local kl = k:lower()
+        if kl == "hostname" then cur.hostname = v
+        elseif kl == "user" then cur.user = v
+        elseif kl == "port" then cur.port = v end
+      end
+    end
+  end
+  f:close()
+  return hosts
+end
+
+local function host_layout(host, cmd)
+  return rex.layout.block{ flavor = SHELL_FLAVOR,
+    options = { command = { cmd, host }, cwd = os.getenv("HOME") } }
+end
+
+local function find_session(label)
+  local ok, r = pcall(rex.call, "session.list", {})
+  if not (ok and type(r) == "table") then return nil end
+  for _, s in ipairs(r.sessions or {}) do
+    if s.label == label then return s end
+  end
+  return nil
+end
+
+local function find_window(session, label)
+  local ok, r = pcall(rex.call, "session.attach", { session_id = session.session_id })
+  if not (ok and type(r) == "table" and r.view) then return nil end
+  for _, w in ipairs(r.view.windows or {}) do
+    if w.label == label then return w end
+  end
+  return nil
+end
+
+-- Session per-host (ssh & sftp numpang session yang sama), window per
+-- jenis koneksi. Return {session_id, window_id}, bikin yang belum ada.
+function M.open_host_tab(host, cmd)
+  local session = find_session(host)
+  local win_label = cmd == "ssh" and host or cmd
+  local layout = host_layout(host, cmd)
+  if not session then
+    local created = rex.call("session.create", {
+      label = host,
+      initial_windows = { { window_label = win_label, layout = layout } },
+    })
+    return { session_id = created.session_id,
+      window_id = created.initial_windows[1].window_id }
+  end
+  local window = find_window(session, win_label)
+  if not window then
+    window = rex.call("session.new_window", {
+      session_id = session.session_id,
+      window_label = win_label,
+      layout = layout,
+    })
+  end
+  return { session_id = session.session_id, window_id = window.window_id }
+end
+
+local function focus(tab)
+  pcall(rex.client.queue, "session.select",
+    { session_id = tab.session_id, window_id = tab.window_id })
+end
+
+-- Picker host bersama: pilih host, balik tabel host-nya. nil = dibatalkan.
+local function pick_host(title)
+  local hosts = M.list_hosts()
+  if #hosts == 0 then
+    error("Gak ada host polos di " .. SSH_CONFIG, 0)
+  end
+  local items = {}
+  for i, h in ipairs(hosts) do
+    local subtitle = (h.user and (h.user .. "@") or "") .. (h.hostname or h.host)
+    if h.port then subtitle = subtitle .. ":" .. h.port end
+    items[#items + 1] = { id = "ssh:" .. i, title = h.host,
+      subtitle = subtitle, icon = "branch" }
+  end
+
+  -- panggilan langsung — lihat catatan API di atas
+  local sel = rex.ui.pick{
+    title = title,
+    items = items,
+    placeholder = "Filter host…",
+  }
+  if sel == nil then return nil end  -- dibatalkan
+
+  local idx = tonumber(sel:match("^ssh:(%d+)$"))
+  local h = idx and hosts[idx]
+  if not h then error("pilihan gak dikenal: " .. tostring(sel), 0) end
+  return h
+end
+
+rex.action{
+  name = "ssh_open",
+  title = "SSH: Connect Host…",
+  run = function(ctx, args)
+    local h = pick_host("SSH: Connect")
+    if not h then return end
+    local tab = M.open_host_tab(h.host, "ssh")
+    focus(tab)
+    return "connected: " .. h.host
+  end,
+}
+
+rex.action{
+  name = "sftp_open",
+  title = "SFTP: Connect Host…",
+  run = function(ctx, args)
+    local h = pick_host("SFTP: Connect")
+    if not h then return end
+    local tab = M.open_host_tab(h.host, "sftp")
+    focus(tab)
+    return "sftp: " .. h.host
+  end,
+}
+
+rex.bind("ctrl+alt+s", "ssh_open")
+rex.bind("ctrl+alt+f", "sftp_open")
+
+-- ============================================================= snippets
+--
+-- ctrl+alt+p — picker snippet (snippets.lua, dibaca ulang tiap dibuka),
+-- diketik ke pane fokus. Jalan di pane lokal & ssh (cuma nulis bytes ke
+-- pty, gak peduli shell-nya apa). {var} = placeholder: ditanya sekali
+-- via ui.input, disuntik ke semua tempat.
+
+-- Tanya nilai tiap {var} sekali, suntik ke semua kemunculan. nil = batal.
+local function fill_placeholders(cmd)
+  local vars = {}
+  for v in cmd:gmatch("{(%w+)}") do vars[v] = true end
+  for v in pairs(vars) do
+    local val = rex.ui.input{ title = v, placeholder = v }
+    if type(val) ~= "string" or val == "" then return nil end
+    cmd = cmd:gsub("{" .. v .. "}", val:gsub("%%", "%%%%"))
+  end
+  return cmd
+end
+
+rex.action{
+  name = "snippet_pick",
+  title = "Paste snippet…",
+  run = function(ctx, args)
+    local snips = load_snippets()
+    if #snips == 0 then error("Gak ada snippet di " .. SNIPPETS_FILE, 0) end
+    local items = {}
+    for i, s in ipairs(snips) do
+      items[#items + 1] = { id = "snp:" .. i, title = s.title or s.cmd,
+        subtitle = s.cmd, icon = "branch" }
+    end
+    local sel = rex.ui.pick{ title = "Snippet", items = items,
+      placeholder = "Filter snippet…" }
+    if sel == nil then return end
+    local idx = tonumber(sel:match("^snp:(%d+)$"))
+    local s = idx and snips[idx]
+    if not s then error("pilihan gak dikenal: " .. tostring(sel), 0) end
+
+    local cmd = s.cmd
+    if cmd:match("{%w+}") then
+      cmd = fill_placeholders(cmd)
+      if not cmd then return end
+    end
+    if not ctx.block_id then return end
+    rex.call("com.superlogical.terminal.write", { session_id = ctx.session_id,
+      block_id = ctx.block_id, args = { data = cmd } })
+    return "pasted: " .. (s.title or cmd)
+  end,
+}
+
+rex.bind("ctrl+alt+p", "snippet_pick")
+
+return M
