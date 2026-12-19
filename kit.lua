@@ -428,13 +428,12 @@ local DEV_ROOT = os.getenv("HOME") .. "/Development"
 
 local function list_projects()
   local out = {}
-  local f = io.popen("/usr/bin/find " .. DEV_ROOT .. " -maxdepth 3 -name .git -type d 2>/dev/null")
-  if not f then return out end
-  for line in f:lines() do
+  -- io.popen gak ada di env Rex → pakai rex.exec (argv table, stdout/stderr/exit)
+  local r = rex.exec{ "/usr/bin/find", DEV_ROOT, "-maxdepth", "3", "-name", ".git", "-type", "d" }
+  for line in (r.stdout or ""):gmatch("[^\n]+") do
     local path = line:match("(.*)/%.git$")
     if path then out[#out + 1] = path end
   end
-  f:close()
   table.sort(out)
   return out
 end
