@@ -399,8 +399,13 @@ end
 local function pick_host(title)
   local hosts = M.list_hosts()
   hosts = order_hosts(hosts)
-  local items = { { id = "ssh:new", title = "＋ Tambah host baru…",
-    subtitle = "append ke ~/.ssh/config, langsung bisa dikonek", icon = "plus" } }
+  local items = {
+    { id = "ssh:debug", title = "🐞 Debug triage host…",
+      subtitle = "server down? buka htop + log gunicorn/caddy + status sekaligus",
+      icon = "wrench" },
+    { id = "ssh:new", title = "＋ Tambah host baru…",
+      subtitle = "append ke ~/.ssh/config, langsung bisa dikonek", icon = "plus" },
+  }
   for i, h in ipairs(hosts) do
     local subtitle = (h.user and (h.user .. "@") or "") .. (h.hostname or h.host)
     if h.port then subtitle = subtitle .. ":" .. h.port end
@@ -415,6 +420,7 @@ local function pick_host(title)
     placeholder = "Filter host…",
   }
   if sel == nil then return nil end  -- dibatalkan
+  if sel == "ssh:debug" then return { debug = true } end
   if sel == "ssh:new" then return add_host_flow() end
 
   local idx = tonumber(sel:match("^ssh:(%d+)$"))
@@ -429,6 +435,11 @@ rex.action{
   run = function(ctx, args)
     local h = pick_host("SSH: Connect")
     if not h then return end
+    if h.debug then
+      local hh = pick_host("Debug: pilih host")
+      if hh then M.debug_triage(hh.host) end
+      return
+    end
     local tab = M.open_host_tab(h.host, "ssh")
     focus(tab)
     M.remember_host(h.host)
@@ -442,6 +453,11 @@ rex.action{
   run = function(ctx, args)
     local h = pick_host("SFTP: Connect")
     if not h then return end
+    if h.debug then
+      local hh = pick_host("Debug: pilih host")
+      if hh then M.debug_triage(hh.host) end
+      return
+    end
     local tab = M.open_host_tab(h.host, "sftp")
     focus(tab)
     M.remember_host(h.host)
@@ -545,44 +561,41 @@ local DEBUG_PANES = {
   { label = "dbg:status",   cmdline = "systemctl status gunicorn caddy --no-pager" },
 }
 
-rex.action{
-  name = "debug_triage",
-  title = "Debug: triage host",
-  run = function(ctx, args)
-    local h = pick_host("Debug: pilih host")
-    if not h then return end
-    M.open_host_tab(h.host, "ssh")  -- pastikan session host-nya ada dulu
-    local session = find_session(h.host)
-    if not session then error("session " .. h.host .. " gak ketemu", 0) end
-    local created = 0
-    for _, spec in ipairs(DEBUG_PANES) do
-      if not find_window(session, spec.label) then
-        rex.call("session.new_window", { session_id = session.session_id,
-          window_label = spec.label, layout = host_layout(h.host, "ssh") })
-        created = created + 1
-      end
-    end
-    if created == 0 then
-      return "window debug " .. h.host .. " udah kebuka semua"
-    end
-    rex.sleep(2)  -- kasih ssh kesempatan konek sebelum ngetik
-    local typed = 0
-    for _, spec in ipairs(DEBUG_PANES) do
-      local w = find_window(session, spec.label)
-      local layer = w and w.layers and w.layers[1]
-      local bid = layer and layer.blocks and layer.blocks[1]
-        and layer.blocks[1].block_id
-      if bid then
-        rex.call("com.superlogical.terminal.write", { session_id = session.session_id,
-          block_id = bid, args = { data = spec.cmdline .. "\n" } })
-        typed = typed + 1
-      end
-    end
-    return "triage " .. h.host .. ": " .. typed .. " window (htop/gunicorn/caddy/status)"
-  end,
-}
+-- rex.sleep gak callable di env config → tidur beneran via exec.
+local function sleep(sec)
+  rex.exec{ "/bin/sleep", tostring(sec) }
+end
 
-rex.bind("ctrl+alt+x", "debug_triage")
+function M.debug_triage(host)
+  M.open_host_tab(host, "ssh")  -- pastikan session host-nya ada dulu
+  local session = find_session(host)
+  if not session then error("session " .. host .. " gak ketemu", 0) end
+  local created = 0
+  for _, spec in ipairs(DEBUG_PANES) do
+    if not find_window(session, spec.label) then
+      rex.call("session.new_window", { session_id = session.session_id,
+        window_label = spec.label, layout = host_layout(host, "ssh") })
+      created = created + 1
+    end
+  end
+  if created == 0 then
+    return "window debug " .. host .. " udah kebuka semua"
+  end
+  sleep(2)  -- kasih ssh kesempatan konek sebelum ngetik
+  local typed = 0
+  for _, spec in ipairs(DEBUG_PANES) do
+    local w = find_window(session, spec.label)
+    local layer = w and w.layers and w.layers[1]
+    local bid = layer and layer.blocks and layer.blocks[1]
+      and layer.blocks[1].block_id
+    if bid then
+      rex.call("com.superlogical.terminal.write", { session_id = session.session_id,
+        block_id = bid, args = { data = spec.cmdline .. "\n" } })
+      typed = typed + 1
+    end
+  end
+  return "triage " .. host .. ": " .. typed .. " window (htop/gunicorn/caddy/status)"
+end
 
 -- ============================================================= snippets
 --
