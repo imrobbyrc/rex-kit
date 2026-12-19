@@ -548,10 +548,16 @@ rex.bind("ctrl+alt+o", "project_open")
 -- action ini lagi.
 
 local DEBUG_PANES = {
-  { label = "dbg:htop",     cmdline = "htop" },
+  { label = "dbg:htop", cmdline = "htop" },
   { label = "dbg:gunicorn", cmdline = "sudo journalctl -u gunicorn -n 50 -f" },
-  { label = "dbg:caddy",    cmdline = "sudo journalctl -u caddy -n 50 -f" },
-  { label = "dbg:status",   cmdline = "systemctl status gunicorn caddy --no-pager" },
+  { label = "dbg:caddy", cmdline = "sudo journalctl -u caddy -n 50 -f" },
+  { label = "dbg:status", cmdline = "systemctl status gunicorn caddy --no-pager" },
+  { label = "dbg:vitals",
+    cmdline = "uptime; echo; free -h; echo; df -h / | tail -1; echo; "
+      .. "sudo ss -tlnp | grep -E ':80 |:443 |gunicorn|caddy'; echo; "
+      .. "sudo dmesg -T | grep -iE 'oom|killed process' | tail -8" },
+  { label = "dbg:crowdsec",
+    cmdline = "sudo cscli decisions list; echo; sudo cscli metrics | head -20" },
 }
 
 -- rex.sleep gak callable di env config → tidur beneran via exec.
