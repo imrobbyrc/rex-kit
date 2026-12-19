@@ -563,15 +563,19 @@ function M.debug_triage(host)
   M.open_host_tab(host, "ssh")  -- pastikan session host-nya ada dulu
   local session = find_session(host)
   if not session then error("session " .. host .. " gak ketemu", 0) end
-  local created = 0
+  local created, first_wid = 0, nil
   for _, spec in ipairs(DEBUG_PANES) do
     if not find_window(session, spec.label) then
-      rex.call("session.new_window", { session_id = session.session_id,
+      local w = rex.call("session.new_window", { session_id = session.session_id,
         window_label = spec.label, layout = host_layout(host, "ssh") })
       created = created + 1
+      if spec.label == "dbg:htop" then first_wid = w.window_id end
     end
   end
   if created == 0 then
+    -- semua udah ada: tetap focus biar keliatan
+    local w = find_window(session, "dbg:htop")
+    if w then focus({ session_id = session.session_id, window_id = w.window_id }) end
     return "window debug " .. host .. " udah kebuka semua"
   end
   sleep(2)  -- kasih ssh kesempatan konek sebelum ngetik
@@ -587,6 +591,11 @@ function M.debug_triage(host)
       typed = typed + 1
     end
   end
+  if not first_wid then
+    local w = find_window(session, "dbg:htop")
+    first_wid = w and w.window_id or nil
+  end
+  if first_wid then focus({ session_id = session.session_id, window_id = first_wid }) end
   return "triage " .. host .. ": " .. typed .. " window (htop/gunicorn/caddy/status)"
 end
 
