@@ -405,6 +405,8 @@ local function pick_host(title)
       icon = "wrench" },
     { id = "ssh:sftp", title = "SFTP: pilih host…",
       subtitle = "file manager (numpang session host yang sama)" },
+    { id = "ssh:logsearch", title = "🔍 Cari log (500/Traceback di jam tertentu)…",
+      subtitle = "journalctl gunicorn+caddy, difilter pola + rentang jam" },
     { id = "ssh:new", title = "＋ Tambah host baru…",
       subtitle = "append ke ~/.ssh/config, langsung bisa dikonek", icon = "plus" },
   }
@@ -424,6 +426,7 @@ local function pick_host(title)
   if sel == nil then return nil end  -- dibatalkan
   if sel == "ssh:debug" then return { debug = true } end
   if sel == "ssh:sftp" then return { sftp = true } end
+  if sel == "ssh:logsearch" then return { logsearch = true } end
   if sel == "ssh:new" then return add_host_flow() end
 
   local idx = tonumber(sel:match("^ssh:(%d+)$"))
@@ -441,6 +444,21 @@ rex.action{
     if h.debug then
       local hh = pick_host("Debug: pilih host")
       if hh then M.debug_triage(hh.host) end
+      return
+    end
+    if h.logsearch then
+      local hh = pick_host("Cari log: pilih host")
+      if not hh then return end
+      local pattern = rex.ui.input{ title = "Pola (grep -iE)",
+        placeholder = "500 / 502 / Traceback" }
+      if type(pattern) ~= "string" or pattern == "" then return end
+      local since = rex.ui.input{ title = "Sejak (10:00 / 1 hour ago / 2026-12-19 13:00)",
+        placeholder = "1 hour ago" }
+      if type(since) ~= "string" or since == "" then since = "1 hour ago" end
+      local until_ = rex.ui.input{ title = "Sampai (kosong = sekarang)",
+        placeholder = "13:00" }
+      if until_ == "" then until_ = nil end
+      M.log_search(hh.host, pattern, since, until_)
       return
     end
     if h.sftp then
@@ -563,6 +581,39 @@ local DEBUG_PANES = {
 -- rex.sleep gak callable di env config → tidur beneran via exec.
 local function sleep(sec)
   rex.exec{ "/bin/sleep", tostring(sec) }
+end
+
+-- 🔍 Cari log: journalctl gunicorn+caddy dalam rentang jam, difilter pola.
+-- Window log:search lama ditutup dulu biar pencarian baru gak nyampur.
+function M.log_search(host, pattern, since, until_)
+  M.open_host_tab(host, "ssh")
+  local session = find_session(host)
+  if not session then error("session " .. host .. " gak ketemu", 0) end
+  local old = find_window(session, "log:search")
+  if old then
+    rex.call("session.close_window", { session_id = session.session_id,
+      window_id = old.window_id })
+  end
+  rex.call("session.new_window", { session_id = session.session_id,
+    window_label = "log:search", layout = host_layout(host, "ssh") })
+  sleep(2)
+  local until_part = ""
+  if until_ and until_:match("%S") then
+    until_part = "--until " .. string.format("%q", until_)
+  end
+  local cmdline = string.format(
+    "sudo journalctl -u gunicorn -u caddy --since %q %s --no-pager "
+      .. "| grep -iE %q | tail -100",
+    since, until_part, pattern)
+  local w = find_window(session, "log:search")
+  local layer = w and w.layers and w.layers[1]
+  local bid = layer and layer.blocks and layer.blocks[1]
+    and layer.blocks[1].block_id
+  if not bid then error("window log:search gak ketemu", 0) end
+  rex.call("com.superlogical.terminal.write", { session_id = session.session_id,
+    block_id = bid, args = { data = cmdline .. "\n" } })
+  focus({ session_id = session.session_id, window_id = w.window_id })
+  return "log search: " .. pattern .. " di " .. host .. " sejak " .. since
 end
 
 function M.debug_triage(host)
