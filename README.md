@@ -10,6 +10,7 @@ Semua plugin [Rex](https://rex.ec) di satu file Lua. Install ulang laptop = 3 la
 | `ctrl+alt+f` | SFTP picker — sama, buka `sftp <host>` numpang session host. |
 | `ctrl+alt+p` | Snippet picker — paste command dari `snippets.lua`; `{var}` = placeholder ditanya sekali, disuntik ke semua tempat. |
 | `ctrl+alt+n` | Simpan command terakhir di history jadi snippet baru (judul ditanya, duplikat di-skip). |
+| `ctrl+alt+x` | **Debug triage** — pick host yang bermasalah → 4 window sekaligus: `htop`, `journalctl -u gunicorn -f`, `journalctl -u caddy -f`, `systemctl status gunicorn caddy`. Checklist server down sekali tombol; command read-only, di-tik otomatis abis ssh konek. |
 | `ctrl+alt+o` | Project launcher — pick repo git di `~/Development`, buka window shell `cwd` ke project-nya. Session per project, idempotent. |
 
 `snippets.lua` = library per-stack (Django + gunicorn + caddy + crowdsec + grafana + uv venv), dibaca ulang tiap picker dibuka — edit kapan saja tanpa reload.

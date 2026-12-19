@@ -527,6 +527,63 @@ rex.action{
 
 rex.bind("ctrl+alt+o", "project_open")
 
+-- ================================================== debug triage
+--
+-- ctrl+alt+x — checklist server down: pick host → 4 window pembantu di
+-- session host itu: htop, journalctl gunicorn -f, journalctl caddy -f,
+-- systemctl status. Tiap window = pane ssh + command diagnostic ke-tik
+-- + Enter (semua read-only). Window debug yang udah ada di-skip.
+--
+-- NOTE: command di-tik 2 detik abis window dibuat; kalau ssh lebih
+-- lambat dari itu, teks bisa ilang → tutup window dbg-*-nya, jalanin
+-- action ini lagi.
+
+local DEBUG_PANES = {
+  { label = "dbg:htop",     cmdline = "htop" },
+  { label = "dbg:gunicorn", cmdline = "sudo journalctl -u gunicorn -n 50 -f" },
+  { label = "dbg:caddy",    cmdline = "sudo journalctl -u caddy -n 50 -f" },
+  { label = "dbg:status",   cmdline = "systemctl status gunicorn caddy --no-pager" },
+}
+
+rex.action{
+  name = "debug_triage",
+  title = "Debug: triage host",
+  run = function(ctx, args)
+    local h = pick_host("Debug: pilih host")
+    if not h then return end
+    M.open_host_tab(h.host, "ssh")  -- pastikan session host-nya ada dulu
+    local session = find_session(h.host)
+    if not session then error("session " .. h.host .. " gak ketemu", 0) end
+    local created = 0
+    for _, spec in ipairs(DEBUG_PANES) do
+      if not find_window(session, spec.label) then
+        rex.call("session.new_window", { session_id = session.session_id,
+          window_label = spec.label, layout = host_layout(h.host, "ssh") })
+        created = created + 1
+      end
+    end
+    if created == 0 then
+      return "window debug " .. h.host .. " udah kebuka semua"
+    end
+    rex.sleep(2)  -- kasih ssh kesempatan konek sebelum ngetik
+    local typed = 0
+    for _, spec in ipairs(DEBUG_PANES) do
+      local w = find_window(session, spec.label)
+      local layer = w and w.layers and w.layers[1]
+      local bid = layer and layer.blocks and layer.blocks[1]
+        and layer.blocks[1].block_id
+      if bid then
+        rex.call("com.superlogical.terminal.write", { session_id = session.session_id,
+          block_id = bid, args = { data = spec.cmdline .. "\n" } })
+        typed = typed + 1
+      end
+    end
+    return "triage " .. h.host .. ": " .. typed .. " window (htop/gunicorn/caddy/status)"
+  end,
+}
+
+rex.bind("ctrl+alt+x", "debug_triage")
+
 -- ============================================================= snippets
 --
 -- ctrl+alt+p — picker snippet (snippets.lua, dibaca ulang tiap dibuka),
