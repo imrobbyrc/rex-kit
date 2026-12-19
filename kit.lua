@@ -449,9 +449,10 @@ rex.action{
     if h.logsearch then
       local hh = pick_host("Cari log: pilih host")
       if not hh then return end
-      local pattern = rex.ui.input{ title = "Pola (grep -iE)",
-        placeholder = "500 / 502 / Traceback" }
+      local pattern = rex.ui.input{ title = "Pola (kode dipisah spasi = OR; regex boleh)",
+        placeholder = "500 400 403  -- atau: Traceback" }
       if type(pattern) ~= "string" or pattern == "" then return end
+      pattern = (pattern:gsub("%s+", "|"))  -- "500 400 403" → "500|400|403"
       local since = rex.ui.input{ title = "Sejak (10:00 / 1 hour ago / 2026-12-19 13:00)",
         placeholder = "1 hour ago" }
       if type(since) ~= "string" or since == "" then since = "1 hour ago" end
