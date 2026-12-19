@@ -9,8 +9,12 @@ Semua plugin [Rex](https://rex.ec) di satu file Lua. Install ulang laptop = 3 la
 | `ctrl+alt+s` | SSH picker — host dari `~/.ssh/config`, session per host, window idempotent. |
 | `ctrl+alt+f` | SFTP picker — sama, buka `sftp <host>` numpang session host. |
 | `ctrl+alt+p` | Snippet picker — paste command dari `snippets.lua`; `{var}` = placeholder ditanya sekali, disuntik ke semua tempat. |
+| `ctrl+alt+n` | Simpan command terakhir di history jadi snippet baru (judul ditanya, duplikat di-skip). |
+| `ctrl+alt+o` | Project launcher — pick repo git di `~/Development`, buka window shell `cwd` ke project-nya. Session per project, idempotent. |
 
 `snippets.lua` = library per-stack (Django + gunicorn + caddy + crowdsec + grafana + uv venv), dibaca ulang tiap picker dibuka — edit kapan saja tanpa reload.
+
+Safety: picker/insert gak jalan pas TUI fullscreen kebuka (vim/fzf/less — dideteksi dari mode terminal `cursor_keys`/`1049`), jadi teks gak nyelip ke aplikasi lain. Host SSH/SFTP yang sering dipake otomatis nongol paling atas (recents, maks 20, `~/.config/rex/ssh_recents.txt`).
 
 ## Install
 

@@ -152,10 +152,24 @@ local function is_suggest_target(sid, bid)
   return false
 end
 
+-- True kalau TUI fullscreen aktif (vim/fzf/less/htop): application cursor
+-- keys (DECCKM) atau 1049 diset. Gagal baca = anggap TUI (aman).
+local function is_tui(sid, bid)
+  local ok, r = pcall(rex.call, "com.superlogical.terminal.modes", { session_id = sid, block_id = bid, args = {} })
+  if not ok or not r or not r.modes then return true end
+  for _, m in ipairs(r.modes) do
+    if m.set and (m.name == "cursor_keys" or m.name == "alt_screen_save_cursor_clear_enter") then
+      return true
+    end
+  end
+  return false
+end
+
 local function accept_suffix(ctx)
   if not ctx.block_id then return false end
   local sid, bid = ctx.session_id, ctx.block_id
   if not is_suggest_target(sid, bid) then return false end
+  if is_tui(sid, bid) then return false end
 
   local ok_line, row = pcall(current_line, sid, bid)
   if not ok_line or not row then return false end
@@ -195,6 +209,7 @@ rex.action({
     local choice = rex.ui.pick({ title = "Command history", placeholder = "Filter", items = items })
     if type(choice) ~= "string" then return end
     if not ctx.block_id then return end
+    if is_tui(ctx.session_id, ctx.block_id) then return end
     rex.call("com.superlogical.terminal.write", { session_id = ctx.session_id, block_id = ctx.block_id, args = { data = choice } })
   end,
 })
@@ -294,12 +309,60 @@ local function focus(tab)
     { session_id = tab.session_id, window_id = tab.window_id })
 end
 
+-- ============================================================ recents
+local RECENTS_FILE = os.getenv("HOME") .. "/.config/rex/ssh_recents.txt"
+
+local function read_lines(path)
+  local out = {}
+  local f = io.open(path, "r")
+  if not f then return out end
+  for line in f:lines() do
+    if line:match("%S") then out[#out + 1] = line end
+  end
+  f:close()
+  return out
+end
+
+-- Catat host: hapus duplikat lama, append (baris terakhir = terbaru), max 20.
+function M.remember_host(host)
+  local lines = read_lines(RECENTS_FILE)
+  local keep = {}
+  for _, h in ipairs(lines) do
+    if h ~= host then keep[#keep + 1] = h end
+  end
+  keep[#keep + 1] = host
+  while #keep > 20 do table.remove(keep, 1) end
+  local f = assert(io.open(RECENTS_FILE, "w"))
+  for _, h in ipairs(keep) do f:write(h .. "\n") end
+  f:close()
+end
+
+-- Order host: recents (terbaru dulu) menyusul sisanya urut file.
+local function order_hosts(hosts)
+  local recents = read_lines(RECENTS_FILE)
+  local by_host = {}
+  for _, h in ipairs(hosts) do by_host[h.host] = h end
+  local seen, out = {}, {}
+  for i = #recents, 1, -1 do
+    local h = by_host[recents[i]]
+    if h and not seen[h.host] then
+      seen[h.host] = true
+      out[#out + 1] = h
+    end
+  end
+  for _, h in ipairs(hosts) do
+    if not seen[h.host] then out[#out + 1] = h end
+  end
+  return out
+end
+
 -- Picker host bersama: pilih host, balik tabel host-nya. nil = dibatalkan.
 local function pick_host(title)
   local hosts = M.list_hosts()
   if #hosts == 0 then
     error("Gak ada host polos di " .. SSH_CONFIG, 0)
   end
+  hosts = order_hosts(hosts)
   local items = {}
   for i, h in ipairs(hosts) do
     local subtitle = (h.user and (h.user .. "@") or "") .. (h.hostname or h.host)
@@ -330,6 +393,7 @@ rex.action{
     if not h then return end
     local tab = M.open_host_tab(h.host, "ssh")
     focus(tab)
+    M.remember_host(h.host)
     return "connected: " .. h.host
   end,
 }
@@ -342,12 +406,89 @@ rex.action{
     if not h then return end
     local tab = M.open_host_tab(h.host, "sftp")
     focus(tab)
+    M.remember_host(h.host)
     return "sftp: " .. h.host
   end,
 }
 
 rex.bind("ctrl+alt+s", "ssh_open")
 rex.bind("ctrl+alt+f", "sftp_open")
+
+-- ================================================== project launcher
+--
+-- ctrl+alt+o — pick project (repo git di ~/Development, max depth 2),
+-- buka window shell di dir project. Session per project, idempotent:
+-- udah kebuka → switch aja. (rex.layout.horizontal ke silent-fail di
+-- session.create/new_window, jadi v1 = satu pane per window.)
+--
+-- NOTE: label session/window pakai basename project → kena filter label
+-- polos, jangan pakai titik.
+
+local DEV_ROOT = os.getenv("HOME") .. "/Development"
+
+local function list_projects()
+  local out = {}
+  local f = io.popen("/usr/bin/find " .. DEV_ROOT .. " -maxdepth 3 -name .git -type d 2>/dev/null")
+  if not f then return out end
+  for line in f:lines() do
+    local path = line:match("(.*)/%.git$")
+    if path then out[#out + 1] = path end
+  end
+  f:close()
+  table.sort(out)
+  return out
+end
+
+local function open_project_window(path)
+  local label = path:match("[^/]+$")
+  local layout = rex.layout.block{ flavor = SHELL_FLAVOR,
+    options = { command = { "zsh" }, cwd = path } }
+  local session = find_session(label)
+  if not session then
+    local created = rex.call("session.create", {
+      label = label,
+      initial_windows = { { window_label = "dev", layout = layout } },
+    })
+    return { session_id = created.session_id,
+      window_id = created.initial_windows[1].window_id }
+  end
+  local window = find_window(session, "dev")
+  if not window then
+    window = rex.call("session.new_window", {
+      session_id = session.session_id,
+      window_label = "dev",
+      layout = layout,
+    })
+  end
+  return { session_id = session.session_id, window_id = window.window_id }
+end
+
+rex.action{
+  name = "project_open",
+  title = "Open project…",
+  run = function(ctx, args)
+    local projects = list_projects()
+    if #projects == 0 then
+      error("Gak ada repo git di " .. DEV_ROOT, 0)
+    end
+    local items = {}
+    for i, path in ipairs(projects) do
+      items[#items + 1] = { id = "prj:" .. i, title = path:match("[^/]+$"),
+        subtitle = path, icon = "branch" }
+    end
+    local sel = rex.ui.pick{ title = "Open project", items = items,
+      placeholder = "Filter project…" }
+    if sel == nil then return end
+    local idx = tonumber(sel:match("^prj:(%d+)$"))
+    local path = idx and projects[idx]
+    if not path then error("pilihan gak dikenal: " .. tostring(sel), 0) end
+    local tab = open_project_window(path)
+    focus(tab)
+    return "buka: " .. path
+  end,
+}
+
+rex.bind("ctrl+alt+o", "project_open")
 
 -- ============================================================= snippets
 --
@@ -392,6 +533,7 @@ rex.action{
       if not cmd then return end
     end
     if not ctx.block_id then return end
+    if is_tui(ctx.session_id, ctx.block_id) then return end
     rex.call("com.superlogical.terminal.write", { session_id = ctx.session_id,
       block_id = ctx.block_id, args = { data = cmd } })
     return "pasted: " .. (s.title or cmd)
@@ -399,5 +541,38 @@ rex.action{
 }
 
 rex.bind("ctrl+alt+p", "snippet_pick")
+
+-- ctrl+alt+n — simpan command terakhir dari history jadi snippet baru.
+function M.save_snippet(title, cmd)
+  local f = io.open(SNIPPETS_FILE, "r")
+  if not f then return nil, "gak bisa baca " .. SNIPPETS_FILE end
+  local text = f:read("*a")
+  f:close()
+  if text:find(cmd, 1, true) then return nil, "duplikat, skip" end
+  local i = text:match("()%s*\n}%s*$")          -- posisi newline sebelum penutup
+  if not i then return nil, "format file aneh" end
+  local entry = string.format("  { title = %q, cmd = %q },\n", title, cmd)
+  local out = text:sub(1, i) .. entry .. text:sub(i + 1)
+  local w = assert(io.open(SNIPPETS_FILE, "w"))
+  w:write(out)
+  w:close()
+  return true
+end
+
+rex.action{
+  name = "snippet_save",
+  title = "Save last command as snippet",
+  run = function(ctx, args)
+    local last = suggestible()[1]
+    if not last then return end
+    local title = rex.ui.input{ title = "Judul snippet", placeholder = last }
+    if type(title) ~= "string" or title == "" then return end
+    local ok, why = M.save_snippet(title, last)
+    if not ok then error(why, 0) end
+    return "snippet tersimpan: " .. title
+  end,
+}
+
+rex.bind("ctrl+alt+n", "snippet_save")
 
 return M
