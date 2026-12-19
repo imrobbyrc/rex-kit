@@ -606,6 +606,12 @@ function M.log_search(host, pattern, since, until_)
     "sudo journalctl -u gunicorn -u caddy --since %q %s --no-pager "
       .. "| grep -iE %q | tail -100",
     since, until_part, pattern)
+  if pattern:match("^%d+%.%d+%.%d+%.%d+$") then
+    -- IP → sekalian cek crowdsec, IP sering "down" karena ke-ban
+    cmdline = cmdline .. string.format(
+      "; echo; echo '--- crowdsec (decisions utk IP ini) ---'; "
+        .. "sudo cscli decisions list --ip %s", pattern)
+  end
   local w = find_window(session, "log:search")
   local layer = w and w.layers and w.layers[1]
   local bid = layer and layer.blocks and layer.blocks[1]
