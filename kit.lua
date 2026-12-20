@@ -396,20 +396,23 @@ end
 
 -- Picker host bersama: pilih host, balik tabel host-nya. nil = dibatalkan.
 -- Item pertama = "tambah host baru" → flow input → host table juga.
-local function pick_host(title)
+local function pick_host(title, opts)
   local hosts = M.list_hosts()
   hosts = order_hosts(hosts)
-  local items = {
-    { id = "ssh:debug", title = "🐞 Debug triage host…",
+  local items = {}
+  -- mode items (debug/sftp/logsearch) cuma di picker utama — di picker
+  -- kedua (pilih TARGET) nyasar ke hh.host = nil = crash concat
+  if not (opts and opts.no_specials) then
+    items[#items + 1] = { id = "ssh:debug", title = "🐞 Debug triage host…",
       subtitle = "server down? buka htop + log gunicorn/caddy + status sekaligus",
-      icon = "wrench" },
-    { id = "ssh:sftp", title = "SFTP: pilih host…",
-      subtitle = "file manager (numpang session host yang sama)" },
-    { id = "ssh:logsearch", title = "🔍 Cari log (500/Traceback di jam tertentu)…",
-      subtitle = "journalctl gunicorn+caddy, difilter pola + rentang jam" },
-    { id = "ssh:new", title = "＋ Tambah host baru…",
-      subtitle = "append ke ~/.ssh/config, langsung bisa dikonek", icon = "plus" },
-  }
+      icon = "wrench" }
+    items[#items + 1] = { id = "ssh:sftp", title = "SFTP: pilih host…",
+      subtitle = "file manager (numpang session host yang sama)" }
+    items[#items + 1] = { id = "ssh:logsearch", title = "🔍 Cari log (500/Traceback di jam tertentu)…",
+      subtitle = "journalctl gunicorn+caddy, difilter pola + rentang jam" }
+  end
+  items[#items + 1] = { id = "ssh:new", title = "＋ Tambah host baru…",
+    subtitle = "append ke ~/.ssh/config, langsung bisa dikonek", icon = "plus" }
   for i, h in ipairs(hosts) do
     local subtitle = (h.user and (h.user .. "@") or "") .. (h.hostname or h.host)
     if h.port then subtitle = subtitle .. ":" .. h.port end
@@ -442,12 +445,12 @@ rex.action{
     local h = pick_host("SSH: Connect")
     if not h then return end
     if h.debug then
-      local hh = pick_host("Debug: pilih host")
+      local hh = pick_host("Debug: pilih host", { no_specials = true })
       if hh then M.debug_triage(hh.host) end
       return
     end
     if h.logsearch then
-      local hh = pick_host("Cari log: pilih host")
+      local hh = pick_host("Cari log: pilih host", { no_specials = true })
       if not hh then return end
       local pattern = rex.ui.input{ title = "Pola (kode dipisah spasi = OR; regex boleh)",
         placeholder = "500 400 403  -- atau: Traceback" }
@@ -463,7 +466,7 @@ rex.action{
       return
     end
     if h.sftp then
-      local hh = pick_host("SFTP: pilih host")
+      local hh = pick_host("SFTP: pilih host", { no_specials = true })
       if hh then
         local tab = M.open_host_tab(hh.host, "sftp")
         focus(tab)
