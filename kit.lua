@@ -606,8 +606,10 @@ function M.log_search(host, pattern, since, until_)
     until_part = "--until " .. string.format("%q", until_)
   end
   local cmdline = string.format(
-    "sudo journalctl -u gunicorn -u caddy --since %q %s --no-pager "
-      .. "| grep -iE %q | tail -100",
+    -- -r (terbaru dulu) + head = berhenti cepat (SIGPIPE), gak telan
+    -- seluruh rentang kayak tail
+    "sudo journalctl -u gunicorn -u caddy -r --since %q %s --no-pager "
+      .. "| grep -iE %q | head -100",
     since, until_part, pattern)
   if pattern:match("^%d+%.%d+%.%d+%.%d+$") then
     -- IP → sekalian cek crowdsec, IP sering "down" karena ke-ban
