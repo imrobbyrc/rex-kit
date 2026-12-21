@@ -481,7 +481,7 @@ rex.action{
   end,
 }
 
-rex.bind("ctrl+alt+s", "ssh_open")
+rex.bind("ctrl+alt+l", "ssh_open")  -- ctrl+alt+s = bentrok dgn builtin rex
 
 -- ================================================== project launcher
 --
