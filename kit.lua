@@ -403,8 +403,8 @@ local function pick_host(title, opts)
   -- mode items (debug/sftp/logsearch) cuma di picker utama — di picker
   -- kedua (pilih TARGET) nyasar ke hh.host = nil = crash concat
   if not (opts and opts.no_specials) then
-    items[#items + 1] = { id = "ssh:debug", title = "🐞 Debug triage host…",
-      subtitle = "server down? buka htop + log gunicorn/caddy + status sekaligus",
+    items[#items + 1] = { id = "ssh:debug", title = "🐞 Debug server…",
+      subtitle = "pilih kelompok: django/caddy/crowdsec/vitals",
       icon = "wrench" }
     items[#items + 1] = { id = "ssh:sftp", title = "SFTP: pilih host…",
       subtitle = "file manager (numpang session host yang sama)" }
@@ -438,6 +438,24 @@ local function pick_host(title, opts)
   return h
 end
 
+-- Kelompok debug: pilih kategori, cuma window itu yang kebuka.
+local DEBUG_GROUPS = {
+  { id = "dbg:g:dj", title = "🐍 Django/Gunicorn",
+    desc = "log gunicorn -f + status service",
+    labels = { "dbg:gunicorn", "dbg:gunicorn-status" } },
+  { id = "dbg:g:cd", title = "🌐 Caddy",
+    desc = "log caddy -f + status service",
+    labels = { "dbg:caddy", "dbg:caddy-status" } },
+  { id = "dbg:g:cs", title = "🥊 Crowdsec",
+    desc = "cscli decisions + metrics",
+    labels = { "dbg:crowdsec" } },
+  { id = "dbg:g:vt", title = "📊 Vitals",
+    desc = "htop + uptime/mem/disk/port/OOM",
+    labels = { "dbg:htop", "dbg:vitals" } },
+  { id = "dbg:g:all", title = "🩺 Semua sekaligus",
+    desc = "kelompok-kelompok di atas sekaligus" },
+}
+
 rex.action{
   name = "ssh_open",
   title = "SSH: Connect Host…",
@@ -446,7 +464,25 @@ rex.action{
     if not h then return end
     if h.debug then
       local hh = pick_host("Debug: pilih host", { no_specials = true })
-      if hh then M.debug_triage(hh.host) end
+      if not hh then return end
+      local gitems = {}
+      for _, g in ipairs(DEBUG_GROUPS) do
+        gitems[#gitems + 1] = { id = g.id, title = g.title, subtitle = g.desc }
+      end
+      local gsel = rex.ui.pick{ title = "Debug: kelompok command",
+        items = gitems, placeholder = "Filter…" }
+      if type(gsel) ~= "string" then return end
+      for _, g in ipairs(DEBUG_GROUPS) do
+        if g.id == gsel then
+          local labels = g.labels
+          if not labels then  -- "semua"
+            labels = {}
+            for _, p2 in ipairs(DEBUG_PANES) do labels[#labels + 1] = p2.label end
+          end
+          M.debug_triage(hh.host, labels)
+          break
+        end
+      end
       return
     end
     if h.logsearch then
@@ -572,8 +608,9 @@ rex.bind("ctrl+alt+o", "project_open")
 local DEBUG_PANES = {
   { label = "dbg:htop", cmdline = "htop" },
   { label = "dbg:gunicorn", cmdline = "sudo journalctl -u gunicorn -n 50 -f" },
+  { label = "dbg:gunicorn-status", cmdline = "systemctl status gunicorn --no-pager" },
   { label = "dbg:caddy", cmdline = "sudo journalctl -u caddy -n 50 -f" },
-  { label = "dbg:status", cmdline = "systemctl status gunicorn caddy --no-pager" },
+  { label = "dbg:caddy-status", cmdline = "systemctl status caddy --no-pager" },
   { label = "dbg:vitals",
     cmdline = "uptime; echo; free -h; echo; df -h / | tail -1; echo; "
       .. "sudo ss -tlnp | grep -E ':80 |:443 |gunicorn|caddy'; echo; "
@@ -628,44 +665,45 @@ function M.log_search(host, pattern, since, until_)
   return "log search: " .. pattern .. " di " .. host .. " sejak " .. since
 end
 
-function M.debug_triage(host)
+-- labels = list window label yang mau dibuka (subset DEBUG_PANES).
+-- Cuma window BARU yang diketik command — window lama gak di-retype
+-- biar journalctl -f gak dobel.
+function M.debug_triage(host, labels)
   M.open_host_tab(host, "ssh")  -- pastikan session host-nya ada dulu
   local session = find_session(host)
   if not session then error("session " .. host .. " gak ketemu", 0) end
-  local created, first_wid = 0, nil
+  local created, new_labels = 0, {}
+  local wanted = {}
+  for _, l in ipairs(labels) do wanted[l] = true end
   for _, spec in ipairs(DEBUG_PANES) do
-    if not find_window(session, spec.label) then
-      local w = rex.call("session.new_window", { session_id = session.session_id,
+    if wanted[spec.label] and not find_window(session, spec.label) then
+      rex.call("session.new_window", { session_id = session.session_id,
         window_label = spec.label, layout = host_layout(host, "ssh") })
       created = created + 1
-      if spec.label == "dbg:htop" then first_wid = w.window_id end
+      new_labels[spec.label] = true
     end
   end
-  if created == 0 then
-    -- semua udah ada: tetap focus biar keliatan
-    local w = find_window(session, "dbg:htop")
-    if w then focus({ session_id = session.session_id, window_id = w.window_id }) end
-    return "window debug " .. host .. " udah kebuka semua"
-  end
-  sleep(2)  -- kasih ssh kesempatan konek sebelum ngetik
+  if created > 0 then sleep(2) end  -- kasih ssh kesempatan konek sebelum ngetik
   local typed = 0
   for _, spec in ipairs(DEBUG_PANES) do
-    local w = find_window(session, spec.label)
-    local layer = w and w.layers and w.layers[1]
-    local bid = layer and layer.blocks and layer.blocks[1]
-      and layer.blocks[1].block_id
-    if bid then
-      rex.call("com.superlogical.terminal.write", { session_id = session.session_id,
-        block_id = bid, args = { data = spec.cmdline .. "\n" } })
-      typed = typed + 1
+    if new_labels[spec.label] then
+      local w = find_window(session, spec.label)
+      local layer = w and w.layers and w.layers[1]
+      local bid = layer and layer.blocks and layer.blocks[1]
+        and layer.blocks[1].block_id
+      if bid then
+        rex.call("com.superlogical.terminal.write", { session_id = session.session_id,
+          block_id = bid, args = { data = spec.cmdline .. "\n" } })
+        typed = typed + 1
+      end
     end
   end
-  if not first_wid then
-    local w = find_window(session, "dbg:htop")
-    first_wid = w and w.window_id or nil
+  local fw = find_window(session, labels[1])
+  if fw then focus({ session_id = session.session_id, window_id = fw.window_id }) end
+  if created == 0 then
+    return "window debug " .. host .. " udah kebuka semua"
   end
-  if first_wid then focus({ session_id = session.session_id, window_id = first_wid }) end
-  return "triage " .. host .. ": " .. typed .. " window (htop/gunicorn/caddy/status)"
+  return "triage " .. host .. ": " .. typed .. " window baru"
 end
 
 -- ============================================================= snippets
