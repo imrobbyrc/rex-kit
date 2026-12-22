@@ -1,3 +1,17 @@
+## Install
+
+```bash
+git clone https://github.com/imrobbyrc/rex-kit.git
+cd rex-kit
+bash install.sh        # copy kit.lua + snippets.lua ke ~/.config/rex
+```
+
+Restart Rex. Update = `git pull` + `bash install.sh` lagi.
+
+Catatan dev: repo ini sendiri tinggal di `~/Development/macOS/rex-kit`;
+`~/.config/rex/kit.lua` & `snippets.lua` = symlink ke sini (edit langsung
+di repo, gak perlu install ulang).
+
 # rex-kit
 
 Semua plugin [Rex](https://rex.ec) di satu file Lua. Install ulang laptop = 3 langkah.
