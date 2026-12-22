@@ -403,9 +403,6 @@ local function pick_host(title, opts)
   -- mode items (debug/sftp/logsearch) cuma di picker utama — di picker
   -- kedua (pilih TARGET) nyasar ke hh.host = nil = crash concat
   if not (opts and opts.no_specials) then
-    items[#items + 1] = { id = "ssh:debug", title = "🐞 Debug server…",
-      subtitle = "pilih kelompok: django/caddy/crowdsec/vitals",
-      icon = "wrench" }
     items[#items + 1] = { id = "ssh:sftp", title = "SFTP: pilih host…",
       subtitle = "file manager (numpang session host yang sama)" }
     items[#items + 1] = { id = "ssh:logsearch", title = "🔍 Cari log (500/Traceback di jam tertentu)…",
@@ -427,7 +424,6 @@ local function pick_host(title, opts)
     placeholder = "Filter host…",
   }
   if sel == nil then return nil end  -- dibatalkan
-  if sel == "ssh:debug" then return { debug = true } end
   if sel == "ssh:sftp" then return { sftp = true } end
   if sel == "ssh:logsearch" then return { logsearch = true } end
   if sel == "ssh:new" then return add_host_flow() end
@@ -462,29 +458,6 @@ rex.action{
   run = function(ctx, args)
     local h = pick_host("SSH: Connect")
     if not h then return end
-    if h.debug then
-      local hh = pick_host("Debug: pilih host", { no_specials = true })
-      if not hh then return end
-      local gitems = {}
-      for _, g in ipairs(DEBUG_GROUPS) do
-        gitems[#gitems + 1] = { id = g.id, title = g.title, subtitle = g.desc }
-      end
-      local gsel = rex.ui.pick{ title = "Debug: kelompok command",
-        items = gitems, placeholder = "Filter…" }
-      if type(gsel) ~= "string" then return end
-      for _, g in ipairs(DEBUG_GROUPS) do
-        if g.id == gsel then
-          local labels = g.labels
-          if not labels then  -- "semua"
-            labels = {}
-            for _, p2 in ipairs(DEBUG_PANES) do labels[#labels + 1] = p2.label end
-          end
-          M.debug_triage(hh.host, labels)
-          break
-        end
-      end
-      return
-    end
     if h.logsearch then
       local hh = pick_host("Cari log: pilih host", { no_specials = true })
       if not hh then return end
@@ -705,6 +678,36 @@ function M.debug_triage(host, labels)
   end
   return "triage " .. host .. ": " .. typed .. " window baru"
 end
+
+-- 🐞 Debug server — shortcut khusus: host → kelompok (django/caddy/
+-- crowdsec/vitals/semua), picker bisa difilter.
+rex.action{
+  name = "debug_open",
+  title = "🐞 Debug server…",
+  run = function(args)
+    local h = pick_host("Debug: pilih host", { no_specials = true })
+    if not h then return end
+    local gitems = {}
+    for _, g in ipairs(DEBUG_GROUPS) do
+      gitems[#gitems + 1] = { id = g.id, title = g.title, subtitle = g.desc }
+    end
+    local gsel = rex.ui.pick{ title = "Debug: kelompok command",
+      items = gitems, placeholder = "Cari kelompok…" }
+    if type(gsel) ~= "string" then return end
+    for _, g in ipairs(DEBUG_GROUPS) do
+      if g.id == gsel then
+        local labels = g.labels
+        if not labels then  -- "semua"
+          labels = {}
+          for _, p2 in ipairs(DEBUG_PANES) do labels[#labels + 1] = p2.label end
+        end
+        M.debug_triage(h.host, labels)
+        break
+      end
+    end
+  end,
+}
+rex.bind("ctrl+alt+d", "debug_open")
 
 -- ============================================================= snippets
 --

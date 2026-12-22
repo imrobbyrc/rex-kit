@@ -7,6 +7,7 @@ Semua plugin [Rex](https://rex.ec) di satu file Lua. Install ulang laptop = 3 la
 | `→` | Terima saran command dari history (+ snippet polos). Gak match / bukan shell → lolos normal (vim/fzf aman). Jalan juga di pane **ssh** (sumber = history lokal Mac). |
 | `alt+h` | Picker 200 command terakhir dari history, diketik ke pane fokus. |
 | `ctrl+alt+l` | SSH picker — host dari `~/.ssh/config`, session per host, window idempotent. Item paling atas = **🐞 Debug server…** (pilih kelompok command: 🐍 Django/Gunicorn, 🌐 Caddy, 🥊 Crowdsec, 📊 Vitals, atau 🩺 semua sekaligus) **🔍 Cari log** — journalctl gunicorn+caddy dengan pola (500, 502, Traceback) + rentang jam (`--since`/`--until`), hasil 100 baris terakhir di window sendiri. Lalu **SFTP: pilih host…** (satu picker buat semua — ssh, debug, sftp, tambah host) lalu **＋ Tambah host baru**: tanya alias/hostname/user/port → append ke config → langsung bisa dikonek (ssh & sftp sama-sama dapat). |
+| `ctrl+alt+d` | **🐞 Debug server…** — host → kelompok command (🐍 Django/Gunicorn, 🌐 Caddy, 🥊 Crowdsec, 📊 Vitals, 🩺 semua), picker bisa difilter. |
 | `ctrl+alt+p` | Snippet picker — paste command dari `snippets.lua`; `{var}` = placeholder ditanya sekali, disuntik ke semua tempat. |
 | `ctrl+alt+n` | Simpan command terakhir di history jadi snippet baru (judul ditanya, duplikat di-skip). |
 | `ctrl+alt+o` | Project launcher — pick repo git di `~/Development`, buka window shell `cwd` ke project-nya. Session per project, idempotent. |
